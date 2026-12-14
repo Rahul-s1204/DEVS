@@ -65,68 +65,6 @@ class ProductionLine(CoupledDEVS):
         pool = self.addSubModel(RepairPool(num_repairmen, rest_delay, repair_policy))
         sink = self.addSubModel(Sink(target_num))
 
-
-        #parts workflow 
-        #Queue1 -> Oven -> Queue3 -> ProcessA -> Queue5 -> Combiner -> Queue7 -> Sink
-        #Queue2 -> Oven -> Queue4 -> ProcessB -> Queue6 -> Combiner -> Queue7 -> Sink
-        
-        self.connectPorts(generator_a.out_part, queue_1.in_part)
-        self.connectPorts(generator_b.out_part, queue_2.in_part)
-        self.connectPorts(queue_1.out_part, oven.in_part_a)
-        self.connectPorts(queue_2.out_part, oven.in_part_b)
-        self.connectPorts(oven.out_part_a, queue_3.in_part)
-        self.connectPorts(oven.out_part_b, queue_4.in_part)
-        self.connectPorts(queue_3.out_part, process_a.in_part)
-        self.connectPorts(queue_4.out_part, process_b.in_part)
-        self.connectPorts(process_a.out_part, queue_5.in_part)
-        self.connectPorts(process_b.out_part, queue_6.in_part)
-        self.connectPorts(queue_5.out_part, combiner.in_part_a)
-        self.connectPorts(queue_6.out_part, combiner.in_part_b)
-        self.connectPorts(combiner.out_part, queue_7.in_part)
-        self.connectPorts(queue_7.out_part, sink.in_part)
-
-        #ports for levels and requests
-        #here we connect the output levels of the queues to the input levels of the stations, and the output requests of the stations to the input requests of the queues.
-        self.connectPorts(queue_1.out_level, oven.in_level_a)
-        self.connectPorts(queue_2.out_level, oven.in_level_b)
-        self.connectPorts(queue_3.out_level, process_a.in_level)
-        self.connectPorts(queue_4.out_level, process_b.in_level)
-        self.connectPorts(queue_5.out_level, combiner.in_level_a)
-        self.connectPorts(queue_6.out_level, combiner.in_level_b)
-        self.connectPorts(queue_7.out_level, sink.in_level)
-
-        #requests from stations to queues
-        #here we connect the output requests of the stations to the input requests of the queues.
-
-        self.connectPorts(oven.out_request_a, queue_1.in_request)
-        self.connectPorts(oven.out_request_b, queue_2.in_request)
-        self.connectPorts(process_a.out_request, queue_3.in_request)
-        self.connectPorts(process_b.out_request, queue_4.in_request)
-        self.connectPorts(combiner.out_request_a, queue_5.in_request)
-        self.connectPorts(combiner.out_request_b, queue_6.in_request)
-        self.connectPorts(sink.out_request, queue_7.in_request)
-
-
-        #station to pool , I broke my machine, I need a repairman
-        self.connectPorts(oven.out_repair_request, pool.in_request["oven"])
-        self.connectPorts(process_a.out_repair_request, pool.in_request["processA"])
-        self.connectPorts(process_b.out_repair_request, pool.in_request["processB"])
-        self.connectPorts(combiner.out_repair_request, pool.in_request["combiner"])
-
-
-        #station to pool, repair done, repairmen is free
-        self.connectPorts(oven.out_repair_release, pool.in_finished["oven"])
-        self.connectPorts(process_a.out_repair_release, pool.in_finished["processA"])
-        self.connectPorts(process_b.out_repair_release, pool.in_finished["processB"])
-        self.connectPorts(combiner.out_repair_release, pool.in_finished["combiner"])
-
-
-        # pool to station, repairmen is assigned
-        self.connectPorts(pool.out_repair["oven"], oven.in_repair)
-        self.connectPorts(pool.out_repair["processA"], process_a.in_repair)
-        self.connectPorts(pool.out_repair["processB"], process_b.in_repair)
-        self.connectPorts(pool.out_repair["combiner"], combiner.in_repair)
-
         # TODO: couple the shared-oven line.
         # Generator A feeds queue 1 and generator B feeds queue 2.
         # The oven pulls from queues 1 and 2. Heated A goes to queue 3 and heated B to queue 4.
@@ -134,6 +72,65 @@ class ProductionLine(CoupledDEVS):
         # The combiner pulls from queues 5 and 6 and pushes C into queue 7. The sink pulls from queue 7.
         # Each station asks the repair pool for a repairman and sends that repairman back;
         # the pool's assignment returns to the station's in_repair port.
+
+
+        # Generators to input queues
+        self.connectPorts(generator_a.out_part, queue_1.in_part)
+        self.connectPorts(generator_b.out_part, queue_2.in_part)
+
+        # Queue 1 to Oven
+        self.connectPorts(queue_1.out_level, oven.in_level_a)
+        self.connectPorts(queue_1.out_part, oven.in_part_a)
+        self.connectPorts(oven.out_request_a, queue_1.in_request)
+
+        # Queue 2 to Oven
+        self.connectPorts(queue_2.out_level, oven.in_level_b)
+        self.connectPorts(queue_2.out_part, oven.in_part_b)
+        self.connectPorts(oven.out_request_b, queue_2.in_request)
+
+        # Oven to queues 3 and 4
+        self.connectPorts(oven.out_part_a, queue_3.in_part)
+        self.connectPorts(oven.out_part_b, queue_4.in_part)
+
+        # Queue 3 to Process A
+        self.connectPorts(queue_3.out_level, process_a.in_level)
+        self.connectPorts(queue_3.out_part, process_a.in_part)
+        self.connectPorts(process_a.out_request, queue_3.in_request)
+
+        # Queue 4 to Process B
+        self.connectPorts(queue_4.out_level, process_b.in_level)
+        self.connectPorts(queue_4.out_part, process_b.in_part)
+        self.connectPorts(process_b.out_request, queue_4.in_request)
+
+        # Processing machines to queues 5 and 6
+        self.connectPorts(process_a.out_part, queue_5.in_part)
+        self.connectPorts(process_b.out_part, queue_6.in_part)
+
+        # Queue 5 to Combiner
+        self.connectPorts(queue_5.out_level, combiner.in_level_a)
+        self.connectPorts(queue_5.out_part, combiner.in_part_a)
+        self.connectPorts(combiner.out_request_a, queue_5.in_request)
+
+        # Queue 6 to Combiner
+        self.connectPorts(queue_6.out_level, combiner.in_level_b)
+        self.connectPorts(queue_6.out_part, combiner.in_part_b)
+        self.connectPorts(combiner.out_request_b, queue_6.in_request)
+
+        # Combiner to Queue 7
+        self.connectPorts(combiner.out_part, queue_7.in_part)
+
+        # Queue 7 to Sink
+        self.connectPorts(queue_7.out_level, sink.in_level)
+        self.connectPorts(queue_7.out_part, sink.in_part)
+        self.connectPorts(sink.out_request, queue_7.in_request)
+
+        # Connect each station to repair pool
+        for station in (oven, process_a, process_b, combiner):
+            machine_id = station.machine_id
+            self.connectPorts(station.out_repair_request, pool.in_request[machine_id])
+            self.connectPorts(pool.out_repair[machine_id], station.in_repair)
+            self.connectPorts(station.out_repair_release, pool.in_finished[machine_id])
+
 
         self.generator_a = generator_a
         self.generator_b = generator_b
@@ -164,14 +161,15 @@ class ProductionLine(CoupledDEVS):
         """
         Classic DEVS calls this when more than one component is imminent.
         Return the one that fires now.
-    
+
         TODO: the repair pool assigns a repairman from the requests it has
         already received. A request or a release that is imminent at this same
         instant has to reach the pool first. Do not rely on the component names
         to produce that order.
         """
+        for model_type in (Generator, Queue, (Machine, Oven, Combiner), Sink, RepairPool):
+            for model in imm_children:
+                if isinstance(model, model_type):
+                    return model
 
-        
-
-        
         return imm_children[0]
