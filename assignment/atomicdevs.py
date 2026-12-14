@@ -271,29 +271,40 @@ class Queue(AtomicDEVS):
 
     def extTransition(self, inputs):
         s=self.state
-
+        # Update the area under the length-versus-time curve. This is used to compute
+        # the average length of the queue at the end of the simulation.
+        # how many parts were waiting and for how long...
         s.total_area= s.total_area + len(s.parts) * self.elapsed
-        s.current_time += self.elapsed
+        s.current_time += self.elapsed #model's own clock 
 
+        # shrink the timer by the time that has passed
+        # for example, if a job was started at t=0, and sigma was set as 300, then at t=100, 
+        # another input arrives, the elapsed time is 100, so, we will have to minus that elapsed time 
+        # from the sigma, so the earlier part finishes on time at t=300
         if s.sigma < INF:
-            s.sigma = max(0.0, s.sigma - self.elapsed)
+            s.sigma = max(0.0, s.sigma - self.elapsed) # the result must never go zero, we cannot time travel haha
 
         changed = False
+        # input received from the upstream station, add it to the queue
         if self.in_part in inputs:
             part = unwrap(inputs[self.in_part])
             s.parts.append(part)
             changed = True
-
+        # request received from the downstream station, remember it
+        
         if self.in_request in inputs:
             s.pending = True
 
-        if s.pending and s.parts: # is there is a request and the queue is not empty, serve the head
+        # if there is a request and the queue is not empty, serve the head
+        if s.pending and s.parts: 
             s.phase = "serve"
             s.sigma = 0.0
 
-        elif changed or (s.phase=="announce" and s.sigma==0.0): # if there is a change in the queue, announce the new length
+        # if there is a change in the queue, announce the new length
+        elif changed or (s.phase=="announce" ): 
             s.phase = "announce"
             s.sigma = 0.0
+
         else: # no change, no request, stay idle
             s.phase = "idle"
             s.sigma = INF   
@@ -305,10 +316,13 @@ class Queue(AtomicDEVS):
         return self.state.sigma
         #raise NotImplementedError("TODO: Queue.timeAdvance")
 
-    def outputFnc(self):
+    def outputFnc(self): # may only read the state, but never change it 
         s=self.state
+        # if the state is serve, we output the head of the queue and length of the queue after removing that head
         if s.phase == "serve":
             return {self.out_part: [s.parts[0]], self.out_level: [len(s.parts)-1]}
+
+        #if it is just announce, then we output the length of the queue
         elif s.phase == "announce":
             return {self.out_level: [len(s.parts)]}
         return {}
@@ -317,13 +331,15 @@ class Queue(AtomicDEVS):
     def intTransition(self):
 
         s=self.state
+        # total_area is the area under the length-versus-time curve. Update it when simulated time advances.
         s.total_area= s.total_area + len(s.parts) * s.sigma
         s.current_time += s.sigma
 
+        #actually pop takes place through intTransition, so we pop the head of the queue here if we are in serve phase
         if s.phase == "serve":
             s.parts.pop(0)
             s.pending = False
-
+        #after serving, nothing more is planned
         s.phase="idle"
         s.sigma=INF
         return self.state
@@ -352,6 +368,7 @@ class MachineState:
         self.time_repairing = 0.0
         self.num_breakdowns = 0
         self.num_completed = 0
+        self.will_break=False
 
     def __repr__(self):
         return f"MachineState(phase={self.phase}, held={self.held}, level={self.level})"
@@ -377,7 +394,7 @@ class Machine(AtomicDEVS):
         self.repair_time = repair_time
         self.break_rate = break_rate
         self.in_level = self.addInPort("in_level")
-        self.in_part = self.addInPort("in_part")
+        self.in_part = self.addInPort("in_part ")
         self.in_repair = self.addInPort("in_repair")
         self.out_request = self.addOutPort("out_request")
         self.out_part = self.addOutPort("out_part")
@@ -387,33 +404,40 @@ class Machine(AtomicDEVS):
 
     def extTransition(self, inputs):
         s=self.state
+        # time tracking as mentioned in the assignment... 
         if s.phase == "repairing":
             s.time_repairing += self.elapsed
         elif s.phase == "working":
             s.time_working += self.elapsed
         elif s.phase == "waiting_for_repair":
             s.time_waiting += self.elapsed
+
+        # current time of the model's own clock
         s.current_time += self.elapsed
 
+        #same as queue, shrink the timer by the time that has passed
         if s.sigma < INF:
             s.sigma = max(0.0, s.sigma - self.elapsed)
 
-        changed=False
+        # if upstreasm queue has parts, update...
         if self.in_level in inputs:
             s.level = unwrap(inputs[self.in_level])
                 
 
-
+        # if upstream queue has a part...
         if self.in_part in inputs:
             part = unwrap(inputs[self.in_part])
             s.held = part
 
             s.phase = "working"
 
+            # if the machine is not supposed to break, then we defined a state variable will_break to False, and set the sigma to proc_time
             if self.break_rate <= 0.0:
                 s.will_break = False
                 s.sigma = self.proc_time
             else:
+                # if the machine breaks, then what to do..
+                # generates random time till the machine breaks again.
                 time_to_break = s.rng.expovariate(self.break_rate)
                 if time_to_break < self.proc_time:
                     s.will_break = True
@@ -423,12 +447,12 @@ class Machine(AtomicDEVS):
                     s.sigma = self.proc_time
 
             
-
+        # if the machine is being repaired, then we set the phase to repairing.
         if self.in_repair in inputs:
             s.phase = "repairing"
             s.sigma = self.repair_time
             
-
+        #if the machine is idle and has parts in the updtream queue, then we request those parts. 
         if s.phase == "idle" and s.level > 0:
             s.phase = "request"
             s.sigma = 0.0
@@ -442,22 +466,22 @@ class Machine(AtomicDEVS):
         return self.state.sigma
         #raise NotImplementedError("TODO: Machine.timeAdvance")
 
-    def outputFnc(self):
+    def outputFnc(self): # can only read the state, but never change it
         s=self.state
+        # we send request to the upstream_queue
         if s.phase == "request":
             return {self.out_request: ["request"]}
-        
+        # is machine is working and it will break, we send repair request 
         elif s.phase == "working" :
             if s.will_break:
                 return {self.out_repair_request: [self.machine_id]}
-            
+            # otherwise we return the part
             return {self.out_part: [s.held]}
             
         elif s.phase == "repairing":
             return {self.out_repair_release: [self.machine_id]}
         
-        elif s.phase == "waiting_for_repair":
-            return {self.out_repair_request: [self.machine_id]}
+    
         return {}
         #raise NotImplementedError("TODO: Machine.outputFnc")
 
@@ -465,8 +489,12 @@ class Machine(AtomicDEVS):
 
         
         s=self.state
-
+        #model's own clock
         s.current_time += s.sigma
+
+        # if machine is working, make the time time working equal to sigma,
+        # if the machine breaks while working, the phase changes and sigma becomes infinite
+        # increase the counter to the number of breakdowns
         if s.phase == "working":
             s.time_working += s.sigma
             if s.will_break:
@@ -474,6 +502,9 @@ class Machine(AtomicDEVS):
                 s.sigma=INF
                 s.num_breakdowns += 1
             else:
+                # increase the counter to number of parts completed 
+                # an if loop to check,if upstream has parts , then set the phase to request  at  0 ta, 
+                # #otherwise its idle and waiting for part
                 if s.level>0:
                     s.phase="request"
                     s.sigma=0.0
@@ -481,6 +512,7 @@ class Machine(AtomicDEVS):
                     s.phase="idle"
                     s.sigma=INF
                 s.num_completed += 1
+                s.held=None
 
         elif s.phase == "repairing":
             s.time_repairing += s.sigma
@@ -498,7 +530,7 @@ class Machine(AtomicDEVS):
                     s.sigma = self.proc_time
 
         elif s.phase == "request":
-            s.phase="waiting_for_part"
+            s.phase="waiting_part"
             s.sigma=INF
         return self.state
         #raise NotImplementedError("TODO: Machine.intTransition")
@@ -525,6 +557,8 @@ class OvenState:
         self.time_repairing = 0.0
         self.num_breakdowns = 0
         self.num_completed = 0
+        self.requested=None
+        self.will_break=False
 
     def __repr__(self):
         return (
@@ -562,11 +596,12 @@ class Oven(AtomicDEVS):
         self.out_repair_request = self.addOutPort("out_repair_request")
         self.out_repair_release = self.addOutPort("out_repair_release")
         self.state = OvenState(seed)
-        self.requested=None
-        self.will_break=False
+
 
     def extTransition(self, inputs):
         s=self.state
+
+        # should track the same statistics as machine
         s.current_time += self.elapsed
         if s.phase == "working":
             s.time_working +=self.elapsed
@@ -575,31 +610,37 @@ class Oven(AtomicDEVS):
         elif s.phase == "repairing":
             s.time_repairing += self.elapsed
 
-
+        
         if s.sigma < INF:
             s.sigma = max(0.0, s.sigma - self.elapsed)
 
+        #check level/length from queue 1 and 2
+        # Oven needs to know this to know which queue has how many parts available. 
         if self.in_level_a in inputs:
             s.level_a = unwrap(inputs[self.in_level_a])
         if self.in_level_b in inputs:
             s.level_b = unwrap(inputs[self.in_level_b])
 
-        Part=None
+        Part=None # no part in the starting 
+
+        #is part of A arrives from Queue 1
         if self.in_part_a in inputs:
             Part = unwrap(inputs[self.in_part_a])
 
-
+        # if part of B arrives from Queue 2
         if self.in_part_b in inputs:
             Part = unwrap(inputs[self.in_part_b])
 
-
+        #if the overn holds a part, then...
         if Part is not None:
             s.held = Part
 
+            # if the type just loaded is the preferred one, the preference changes to B 
             if Part.kind == s.preference:
+                # is kind is aame as preference, set the preference to B , otherwise remain it A
                 s.preference = "B" if s.preference == "A" else "A"
             s.phase = "working"
-
+            #same as the machine logic
             if self.break_rate <= 0.0:
                 s.will_break = False
                 s.sigma = self.proc_time
@@ -620,14 +661,20 @@ class Oven(AtomicDEVS):
             
 
         if s.phase == "idle":
+            # if the preference is A, other is B, otherwise A only
             other = "B" if s.preference == "A" else "A"
             level={"A": s.level_a, "B": s.level_b}
+
+            # if it is A, the preference, then requested is kind A 
             if level[s.preference] > 0:
                 s.requested = s.preference
+            # if it is B 
             elif level[other] > 0:
                 s.requested = other
             else:
                 s.requested = None
+
+
             if s.requested is not None:
                 s.phase = "request"
                 s.sigma = 0.0
@@ -669,6 +716,7 @@ class Oven(AtomicDEVS):
                 s.phase="waiting_for_repair"
                 s.sigma=INF
                 s.num_breakdowns += 1
+                
             else:
                 s.num_completed += 1
                 s.held = None
@@ -729,6 +777,7 @@ class CombinerState:
         self.time_repairing = 0.0
         self.num_breakdowns = 0
         self.num_completed = 0
+        self.will_break=False
 
     def __repr__(self):
         return f"CombinerState(phase={self.phase}, held=({self.held_a}, {self.held_b}))"
@@ -761,7 +810,7 @@ class Combiner(AtomicDEVS):
         self.out_repair_request = self.addOutPort("out_repair_request")
         self.out_repair_release = self.addOutPort("out_repair_release")
         self.state = CombinerState(seed)
-        self.will_break=False
+
 
     def extTransition(self, inputs):
         s=self.state
